@@ -40,6 +40,9 @@ Item {
         // The catalogue and enabled set are DEVICE-WIDE, so a wallet sends the user here to
         // change membership. Being brought here IS the request, so answer at once;
         // `handoff: true` leaves them here rather than bouncing them back.
+        // The QML path, for wallets that still ask from their views; a request through
+        // intents_module is answered by the backend's deliver(). Each path reaches only its
+        // own providers, so this goes once the wallets ask from their backends (0.5).
         function onIntentRequested(requestId, intent, params, requesterName) {
             if (intent !== "evm.token_lists.configure") return
             logos.respond(requestId, true, ({}), "")

@@ -4,6 +4,7 @@
 #include <limits>
 
 #include <QDateTime>
+#include <QDebug>
 #include <QJsonDocument>
 #include <QMap>
 #include <QUrl>
@@ -23,6 +24,10 @@ constexpr int kStatusBudgetMs = 1500;
 constexpr int kCallBudgetMs = 20000;
 // Status reads that learned nothing tolerated (~4.5s) before the panel says so.
 constexpr int kMaxSilentReads = 3;
+// The intent this app provides (metadata.json `provides`), and intents_module's budget for an
+// answer: it takes one at once.
+constexpr auto kConfigureIntent = "evm.token_lists.configure";
+constexpr int kIntentCallMs = 10000;
 
 // Display names only. NOT an allowlist and NOT a security boundary: a chain id absent from
 // this table renders as "Chain 4663" with no name claim at all.
@@ -123,6 +128,25 @@ bool TokenListUiBackend::failed(const QString &reply, const QString &context)
         return false;
     setLastError(QStringLiteral("%1: %2").arg(context, replyError(reply)));
     return true;
+}
+
+QString TokenListUiBackend::deliver(const QString &dispatch, const QString &intent,
+                                    const QString &, const QString &)
+{
+    if (intent != QLatin1String(kConfigureIntent) || !isContextReady())
+        return QStringLiteral("{\"ok\":false}");
+    // Answered from the event loop, once intents_module has this delivery's reply.
+    QTimer::singleShot(0, this, [this, dispatch] {
+        modules().bind_intents(QStringLiteral("intents_module"))
+            .respondAsync(dispatch, true, QStringLiteral("{}"), QString(),
+                          [](const QString &reply) {
+                              if (!replyOk(reply))
+                                  qWarning().noquote() << "token_list_ui: intents_module did "
+                                                          "not take the answer:" << reply;
+                          },
+                          Timeout(kIntentCallMs));
+    });
+    return QStringLiteral("{\"ok\":true}");
 }
 
 void TokenListUiBackend::onContextReady()

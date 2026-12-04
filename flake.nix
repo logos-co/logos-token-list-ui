@@ -9,14 +9,53 @@
       url = "github:logos-co/logos-evm-token-list-module";
       inputs.logos-module-builder.follows = "logos-module-builder";
     };
+    # contracts/intents.lidl, for the backend's modules().bind_intents(): the file only, so it
+    # builds nothing of intents_module.
+    logos-intents-module = {
+      url = "github:logos-co/logos-intents-module";
+      inputs.logos-module-builder.follows = "logos-module-builder";
+    };
   };
 
   # mkLogosQmlModule, NOT mkLogosModule: the generic builder compiles the plugin but never
   # assembles the QML, so the .lgx step then fails with "view file not found in staged payload".
   outputs = inputs@{ logos-module-builder, ... }:
-    logos-module-builder.lib.mkLogosQmlModule {
-      src = ./.;
-      configFile = ./metadata.json;
-      flakeInputs = inputs;
+    let
+      module = logos-module-builder.lib.mkLogosQmlModule {
+        src = ./.;
+        configFile = ./metadata.json;
+        flakeInputs = inputs;
+      };
+
+      # evm.token_lists.configure through intents_module: the backend module takes deliveries
+      # (the glue refuses them all when TokenListUiBackend has no deliver()), and its own
+      # metadata.json, which intents_module reads, provides the intent as a hand-off.
+      intentProvider = system:
+        let
+          pkgs = logos-module-builder.inputs.nixpkgs.legacyPackages.${system};
+          lm = logos-module-builder.inputs.logos-module.packages.${system}.default;
+          app = module.packages.${system}.default;
+          ext = if pkgs.stdenv.hostPlatform.isDarwin then "dylib" else "so";
+        in pkgs.runCommand "token-list-ui-intent-provider" { nativeBuildInputs = [ pkgs.jq lm ]; } ''
+          set -euo pipefail
+          plugin=${app}/lib/token_list_ui_backend_plugin.${ext}
+          methods=$(lm methods "$plugin" --json | jq -c '[.[].name]')
+          test "$methods" = '["view_endpoint","deliver"]' \
+            || { echo "FAIL: the backend module's methods are $methods"; exit 1; }
+          if grep -aq "has no QString deliver" "$plugin"; then
+            echo "FAIL: TokenListUiBackend has no deliver(), so every delivery is refused"; exit 1
+          fi
+          echo "PASS: the backend module hands deliveries to TokenListUiBackend::deliver()"
+          jq -e '.provides | any(.intent == "evm.token_lists.configure" and .handoff == true)' \
+            ${app}/lib/token_list_ui_backend/metadata.json > /dev/null \
+            || { echo "FAIL: the backend's metadata.json does not provide the hand-off"; exit 1; }
+          echo "PASS: the backend's metadata.json provides evm.token_lists.configure"
+          touch $out
+        '';
+    in
+    module // {
+      checks = builtins.mapAttrs
+        (system: checks: checks // { intent-provider = intentProvider system; })
+        module.checks;
     };
 }

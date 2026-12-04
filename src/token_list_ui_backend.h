@@ -68,6 +68,12 @@ public:
     void refreshNow() override;
     void initDefaults() override;
 
+    /// intents_module's delivery of evm.token_lists.configure (the generated glue lets no one
+    /// else call it). A hand-off: being brought here is the whole request, so it is answered
+    /// on arrival.
+    QString deliver(const QString &dispatch, const QString &intent, const QString &paramsJson,
+                    const QString &requester);
+
 protected:
     void onContextReady() override;
 
