@@ -81,12 +81,15 @@ costs the ABI's 20 s default and this backend runs on the GUI thread — a 1500 
 proves it is there. Three lost status reads (~4.5 s) and the header says so rather than leaving
 a stale "Ready" on screen.
 
-**The hand-off is answered on both intent paths until 0.5.** A wallet sends the person here with
+**Only the backend answers the hand-off.** A wallet sends the person here with
 `evm.token_lists.configure` (`provides`, `handoff: true`), and being brought here is the whole
-request, so it is answered on arrival. Through `intents_module` the backend answers it in
-`deliver()`; the view still answers the QML path's `intentRequested`, because each path reaches
-only its own providers and the wallets still ask from their views. The view's handler goes once
-they ask from their backends. `nix flake check` (`intent-provider`) holds the backend to it.
+request, so it is answered on arrival: `intents_module` delivers it to the backend's
+`deliver()`, which answers. The view doesn't answer on Basecamp's QML path, so a wallet that
+still asks from its view (`logos.request`) gets no answer: ask from your backend.
+`doctests/assert_ui.py` fails if the view asks or answers an intent itself, and `nix flake check`
+(`intent-provider`) holds the backend to it. `tests/intents.mjs` asks from another app's
+backend, `tests/fixtures/token_lists_requester`, which `nix run .#ui-tests` installs beside
+this app.
 
 ## Known limits
 

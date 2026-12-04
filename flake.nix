@@ -19,13 +19,33 @@
 
   # mkLogosQmlModule, NOT mkLogosModule: the generic builder compiles the plugin but never
   # assembles the QML, so the .lgx step then fails with "view file not found in staged payload".
-  outputs = inputs@{ logos-module-builder, ... }:
+  outputs = inputs@{ logos-module-builder, logos-intents-module, ... }:
     let
       module = logos-module-builder.lib.mkLogosQmlModule {
         src = ./.;
         configFile = ./metadata.json;
         flakeInputs = inputs;
       };
+
+      # An app whose backend asks for evm.token_lists.configure through intents_module, as a
+      # wallet does, for tests/intents.mjs. Not shipped.
+      requester = logos-module-builder.lib.mkLogosQmlModule {
+        src = ./tests/fixtures/token_lists_requester;
+        configFile = ./tests/fixtures/token_lists_requester/metadata.json;
+        flakeInputs = { inherit logos-module-builder logos-intents-module; };
+      };
+
+      # `nix run .#ui-tests` with the requester installed beside the app.
+      withRequester = system: apps:
+        let pkgs = logos-module-builder.inputs.nixpkgs.legacyPackages.${system};
+        in apps // {
+          ui-tests = {
+            type = "app";
+            program = "${pkgs.writeShellScript "token-list-ui-tests" ''
+              exec ${apps.ui-tests.program} --module ${requester.packages.${system}.install} "$@"
+            ''}";
+          };
+        };
 
       # evm.token_lists.configure through intents_module: the backend module takes deliveries
       # (the glue refuses them all when TokenListUiBackend has no deliver()), and its own
@@ -54,6 +74,9 @@
         '';
     in
     module // {
+      apps = builtins.mapAttrs (system: apps:
+        if system == "x86_64-windows" || !(apps ? ui-tests) then apps else withRequester system apps)
+        module.apps;
       checks = builtins.mapAttrs
         (system: checks: checks // { intent-provider = intentProvider system; })
         module.checks;
