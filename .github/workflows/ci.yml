@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Gate 0 — token membership stays in this app
+      - name: Gate 0 — token membership stays in this app, intents in its backend
         run: python3 doctests/assert_ui.py
 
       - name: Find the logos-nix revision the builder pins
