@@ -25,7 +25,7 @@ offer — belongs here.
 The wallet therefore never needs this app installed. That is the point of the split: a fresh
 device works offline with the built-in list, and this panel is where someone goes to change it.
 
-## Eight decisions worth knowing
+## Nine decisions worth knowing
 
 **"Starting" is not "not configured".** The panel reads `config_status()`, whose `state` is
 `unready` / `unconfigured` / `configured`. `unready` means token_list has not finished starting;
@@ -81,6 +81,13 @@ costs the ABI's 20 s default and this backend runs on the GUI thread — a 1500 
 proves it is there. Three lost status reads (~4.5 s) and the header says so rather than leaving
 a stale "Ready" on screen.
 
+**The hand-off is answered on both intent paths until 0.5.** A wallet sends the person here with
+`evm.token_lists.configure` (`provides`, `handoff: true`), and being brought here is the whole
+request, so it is answered on arrival. Through `intents_module` the backend answers it in
+`deliver()`; the view still answers the QML path's `intentRequested`, because each path reaches
+only its own providers and the wallets still ask from their views. The view's handler goes once
+they ask from their backends. `nix flake check` (`intent-provider`) holds the backend to it.
+
 ## Known limits
 
 - **Chain ids are `int` on the wire.** The `.rep` carries `chainId` as `int`, so a chain past
@@ -105,6 +112,8 @@ green `ws build` here proves nothing. Build directly:
 
 ```bash
 nix build '.#lgx'
+nix build '.#checks.<system>.intent-provider'   # the backend answers the hand-off
+nix run '.#ui-tests'                            # tests/*.mjs in Basecamp
 ```
 
 `nix` only sees git-tracked files: `git add -A` before every build.

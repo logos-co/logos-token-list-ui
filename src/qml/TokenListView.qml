@@ -1,6 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Layouts 1.15
 import Logos.Controls
+import Logos.Layouts
 import Logos.Theme
 
 // Token Lists — the token metadata every Logos wallet on this device shares.
@@ -13,6 +14,9 @@ import Logos.Theme
 // `textFormat: Text.PlainText`. LogosText is a bare Text with no textFormat, i.e. Qt's AutoText
 // HTML autodetection — and 6 tokens in the shipped list already carry `&` in their name.
 // `logoURI` is never rendered: the backend drops it, and the sandbox refuses remote images.
+//
+// Layout: from a phone's width up. Rows that may not fit are LogosItemLayouts, the table shows
+// a card per token where it is phone-wide, and the import dialog is a sheet on a phone.
 Item {
     id: root
     objectName: "tokenListRoot"
@@ -28,8 +32,9 @@ Item {
     // function call evaluates once at creation, before ui-host has finished handing over.
     property bool ready: false
 
-    // Refusals this view authored itself, kept apart from the backend's lastError.
-    property string formError: ""
+    // Refusals this view authored itself, under their fields; the backend's lastError is apart.
+    property string chainError: ""
+    property string addressError: ""
 
     Connections {
         target: logos
@@ -40,6 +45,9 @@ Item {
         // The catalogue and enabled set are DEVICE-WIDE, so a wallet sends the user here to
         // change membership. Being brought here IS the request, so answer at once;
         // `handoff: true` leaves them here rather than bouncing them back.
+        // The QML path, for wallets that still ask from their views; a request through
+        // intents_module is answered by the backend's deliver(). Each path reaches only its
+        // own providers, so this goes once the wallets ask from their backends (0.5).
         function onIntentRequested(requestId, intent, params, requesterName) {
             if (intent !== "evm.token_lists.configure") return
             logos.respond(requestId, true, ({}), "")
@@ -120,41 +128,54 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: Theme.spacing.medium
+        anchors.leftMargin: Theme.pageMargin(root.width)
+        anchors.rightMargin: Theme.pageMargin(root.width)
+        anchors.topMargin: Theme.spacing.large
+        anchors.bottomMargin: Theme.spacing.large
         spacing: Theme.spacing.small
 
-        RowLayout {
+        // The title and Reload; what the module says moves under the title where the line is
+        // short.
+        LogosItemLayout {
+            objectName: "header"
             Layout.fillWidth: true
-            spacing: Theme.spacing.small
 
             LogosText {
                 text: "Token Lists"
+                elide: Text.ElideRight
                 color: Theme.palette.text
                 font.pixelSize: Theme.typography.primaryText
                 font.weight: Theme.typography.weightBold
             }
 
-            Item { Layout.fillWidth: true }
+            meta: [
+                LogosText {
+                    objectName: "statusText"
+                    // Wraps rather than leave the line once it is under the title.
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: implicitWidth
+                    wrapMode: Text.Wrap
+                    // The only place a dependency that stopped answering becomes visible.
+                    textFormat: Text.PlainText
+                    color: Theme.palette.textSecondary
+                    font.pixelSize: Theme.typography.secondaryText
+                    text: root.ready ? root.backend.statusText : "Starting"
+                },
+                LogosBadge {
+                    objectName: "stateBadge"
+                    text: root.stateText(root.configState)
+                    color: root.stateColor(root.configState)
+                }
+            ]
 
-            LogosText {
-                objectName: "statusText"
-                // The only place a dependency that stopped answering becomes visible.
-                textFormat: Text.PlainText
-                color: Theme.palette.textSecondary
-                font.pixelSize: Theme.typography.secondaryText
-                text: root.ready ? root.backend.statusText : "Starting"
-            }
-            LogosBadge {
-                objectName: "stateBadge"
-                text: root.stateText(root.configState)
-                color: root.stateColor(root.configState)
-            }
-            LogosButton {
-                objectName: "refreshButton"
-                text: "Reload"
-                enabled: root.ready && !root.backend.busy
-                onClicked: root.backend.refresh()
-            }
+            trailing: [
+                LogosButton {
+                    objectName: "refreshButton"
+                    text: "Reload"
+                    enabled: root.ready && !root.backend.busy
+                    onClicked: root.backend.refresh()
+                }
+            ]
         }
 
         LogosText {
@@ -168,24 +189,13 @@ Item {
                 + "available in those wallets. Built-in tokens stay enabled."
         }
 
-        LogosText {
+        LogosNotice {
             objectName: "errorLabel"
             Layout.fillWidth: true
-            visible: root.ready && root.backend.lastError.length > 0
-            // Backend-authored; may contain anything.
-            textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
-            color: Theme.palette.error
-            text: root.ready ? root.backend.lastError : ""
-        }
-
-        LogosText {
-            objectName: "formError"
-            Layout.fillWidth: true
-            visible: root.formError.length > 0
-            wrapMode: Text.WordWrap
-            color: Theme.palette.error
-            text: root.formError
+            severity: LogosNotice.Error
+            // Backend-authored; may contain anything. The notice's text is plain.
+            message: root.ready ? root.backend.lastError : ""
+            shown: message.length > 0
         }
 
         // ── starting ──────────────────────────────────────────────────────────────────
@@ -209,6 +219,8 @@ Item {
                 spacing: Theme.spacing.small
 
                 LogosText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
                     text: "No token list is configured on this device"
                     color: Theme.palette.text
                     font.weight: Theme.typography.weightBold
@@ -222,11 +234,18 @@ Item {
                         + "the module. No URL is fetched, nothing is scheduled, and no request "
                         + "leaves this device."
                 }
-                LogosButton {
-                    objectName: "initDefaultsButton"
-                    text: "Use the built-in Uniswap list (offline)"
-                    enabled: root.ready && !root.backend.busy
-                    onClicked: root.backend.initDefaults()
+                LogosButtonRow {
+                    Layout.fillWidth: true
+                    stackOnPhone: false
+                    alignment: Qt.AlignLeft
+                    rightActions: [
+                        LogosButton {
+                            objectName: "initDefaultsButton"
+                            text: "Use the built-in Uniswap list (offline)"
+                            enabled: root.ready && !root.backend.busy
+                            onClicked: root.backend.initDefaults()
+                        }
+                    ]
                 }
             }
         }
@@ -252,14 +271,18 @@ Item {
             ColumnLayout {
                 spacing: Theme.spacing.small
 
-                RowLayout {
+                // The chain, its counts and the filter: the counts and the filter move under
+                // the chain where the line is short.
+                LogosItemLayout {
+                    objectName: "tokensBar"
                     Layout.fillWidth: true
                     spacing: Theme.spacing.small
 
                     LogosComboBox {
                         id: chainPicker
                         objectName: "chainPicker"
-                        Layout.preferredWidth: 260
+                        // No wider than the filter beside it.
+                        Layout.maximumWidth: searchBar.implicitWidth
                         model: root.chains.map(function (c) { return root.chainLabel(c) })
                         enabled: root.ready && root.chains.length > 0
                         // Assigned, never bound: selecting a row writes currentIndex
@@ -269,35 +292,37 @@ Item {
                             root.backend.selectChain(root.chains[currentIndex].chainId)
                     }
 
-                    LogosBadge {
-                        objectName: "embeddedCount"
-                        visible: root.counts.embedded !== undefined
-                        text: "built-in " + root.counts.embedded
-                        color: Theme.palette.primary
-                    }
-                    LogosBadge {
-                        objectName: "downloadedCount"
-                        visible: root.counts.downloaded !== undefined
-                        text: "downloaded " + root.counts.downloaded
-                        color: Theme.palette.textTertiary
-                    }
-                    LogosBadge {
-                        objectName: "customCount"
-                        visible: root.counts.custom !== undefined
-                        text: "custom " + root.counts.custom
-                        color: Theme.palette.accentOrange
-                    }
-
-                    Item { Layout.fillWidth: true }
-
-                    LogosSearchBar {
-                        id: searchBar
-                        objectName: "searchBar"
-                        Layout.preferredWidth: 280
-                        placeholderText: "Filter by symbol, name or address"
-                        onTextChanged: filterDebounce.restart()
-                        onSubmitted: if (root.ready) root.backend.setFilter(text)
-                    }
+                    meta: [
+                        LogosBadge {
+                            objectName: "embeddedCount"
+                            visible: root.counts.embedded !== undefined
+                            text: "built-in " + root.counts.embedded
+                            color: Theme.palette.primary
+                        },
+                        LogosBadge {
+                            objectName: "downloadedCount"
+                            visible: root.counts.downloaded !== undefined
+                            text: "downloaded " + root.counts.downloaded
+                            color: Theme.palette.textTertiary
+                        },
+                        LogosBadge {
+                            objectName: "customCount"
+                            visible: root.counts.custom !== undefined
+                            text: "custom " + root.counts.custom
+                            color: Theme.palette.accentOrange
+                        },
+                        LogosSearchBar {
+                            id: searchBar
+                            objectName: "searchBar"
+                            // Its own width beside the chain. Under it, the rest of a line that
+                            // leaves it at least half that, or a line of its own.
+                            Layout.minimumWidth: implicitWidth / 2
+                            Layout.fillWidth: true
+                            placeholderText: "Filter by symbol, name or address"
+                            onTextChanged: filterDebounce.restart()
+                            onSubmitted: if (root.ready) root.backend.setFilter(text)
+                        }
+                    ]
                 }
 
                 LogosText {
@@ -310,14 +335,18 @@ Item {
                         + "URL and fetch it, or add a custom token."
                 }
 
+                // Where it is phone-wide, a card per token; narrower than its columns, the
+                // decimals, the source and then the name drop out before it scrolls sideways.
                 LogosTable {
                     objectName: "tokenTable"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     visible: root.chains.length > 0
                     model: pageRows
-                    rowHeight: 44
+                    rowHeight: Theme.size.touchTarget
                     emptyText: "No token matches this filter"
+                    phoneCards: true
+                    cardDelegate: tokenCard
 
                     columns: [
                         LogosTableColumn {
@@ -326,7 +355,7 @@ Item {
                         },
                         LogosTableColumn {
                             title: "Name"; role: "name"; minWidth: 140; preferredWidth: 220
-                            fillWidth: true; cellDelegate: plainCell
+                            fillWidth: true; priority: 1; cellDelegate: plainCell
                         },
                         LogosTableColumn {
                             title: "Contract address"; role: "address"
@@ -334,11 +363,12 @@ Item {
                         },
                         LogosTableColumn {
                             title: "Dec"; role: "decimals"; minWidth: 60; preferredWidth: 60
+                            priority: 3
                             alignment: Qt.AlignRight | Qt.AlignVCenter; cellDelegate: plainCell
                         },
                         LogosTableColumn {
                             title: "From"; role: "source"; minWidth: 110; preferredWidth: 120
-                            cellDelegate: sourceCell
+                            priority: 2; cellDelegate: sourceCell
                         },
                         LogosTableColumn {
                             title: "Enabled"; role: "enabled"; minWidth: 100; preferredWidth: 100
@@ -370,8 +400,11 @@ Item {
 
             // ── lists and network ─────────────────────────────────────────────────────
             LogosScrollView {
+                id: listsScroll
+                objectName: "listsScroll"
+
                 ColumnLayout {
-                    width: parent.width
+                    width: listsScroll.availableWidth
                     spacing: Theme.spacing.small
 
                     LogosFrame {
@@ -382,6 +415,8 @@ Item {
                             LogosSwitch {
                                 id: embeddedSwitch
                                 objectName: "embeddedSwitch"
+                                // Wraps its label where the card is narrower.
+                                Layout.fillWidth: true
                                 text: "Use the token list built into the module"
                                 enabled: root.ready && !root.backend.busy
                                 onToggled: root.backend.setUseEmbeddedList(checked)
@@ -425,11 +460,11 @@ Item {
 
                             Repeater {
                                 model: root.listUrls
-                                RowLayout {
+                                LogosItemLayout {
+                                    objectName: "listUrlRow"
                                     Layout.fillWidth: true
                                     spacing: Theme.spacing.small
                                     LogosText {
-                                        Layout.fillWidth: true
                                         // A URL the user typed.
                                         textFormat: Text.PlainText
                                         elide: Text.ElideMiddle
@@ -437,32 +472,35 @@ Item {
                                         font.pixelSize: Theme.typography.secondaryText
                                         text: modelData
                                     }
-                                    LogosButton {
-                                        text: "Remove"
-                                        enabled: root.ready && !root.backend.busy
-                                        onClicked: root.backend.removeListUrl(modelData)
-                                    }
+                                    trailing: [
+                                        LogosButton {
+                                            text: "Remove"
+                                            enabled: root.ready && !root.backend.busy
+                                            onClicked: root.backend.removeListUrl(modelData)
+                                        }
+                                    ]
                                 }
                             }
 
-                            RowLayout {
+                            LogosItemLayout {
                                 Layout.fillWidth: true
                                 spacing: Theme.spacing.small
                                 LogosTextField {
                                     id: listUrlField
                                     objectName: "listUrlField"
-                                    Layout.fillWidth: true
                                     placeholderText: "https://…/tokenlist.json"
                                 }
-                                LogosButton {
-                                    objectName: "addListUrlButton"
-                                    text: "Add"
-                                    enabled: root.ready && !root.backend.busy
-                                    onClicked: {
-                                        root.backend.addListUrl(listUrlField.text)
-                                        listUrlField.text = ""
+                                trailing: [
+                                    LogosButton {
+                                        objectName: "addListUrlButton"
+                                        text: "Add"
+                                        enabled: root.ready && !root.backend.busy
+                                        onClicked: {
+                                            root.backend.addListUrl(listUrlField.text)
+                                            listUrlField.text = ""
+                                        }
                                     }
-                                }
+                                ]
                             }
 
                             LogosText {
@@ -475,18 +513,24 @@ Item {
                                     + "no part of the platform schedules a refresh."
                             }
 
-                            RowLayout {
+                            // Fetch now, and what the last fetch did beside it, or under it where
+                            // the line is short.
+                            LogosItemLayout {
+                                Layout.fillWidth: true
                                 spacing: Theme.spacing.small
-                                LogosButton {
-                                    objectName: "fetchNowButton"
-                                    text: "Fetch now"
-                                    enabled: root.ready && !root.backend.busy
-                                             && root.listUrls.length > 0
-                                    onClicked: root.backend.refreshNow()
-                                }
+                                leading: [
+                                    LogosButton {
+                                        objectName: "fetchNowButton"
+                                        text: "Fetch now"
+                                        enabled: root.ready && !root.backend.busy
+                                                 && root.listUrls.length > 0
+                                        onClicked: root.backend.refreshNow()
+                                    }
+                                ]
                                 LogosText {
                                     objectName: "fetchResult"
                                     visible: text.length > 0
+                                    wrapMode: Text.Wrap
                                     // Carries token_list's own transport error.
                                     textFormat: Text.PlainText
                                     color: root.lastFetch.ok === true ? Theme.palette.success
@@ -506,7 +550,7 @@ Item {
                                     // Names and errors come from a document at a URL the user
                                     // typed — never HTML-autodetected.
                                     textFormat: Text.PlainText
-                                    wrapMode: Text.WordWrap
+                                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                                     font.pixelSize: Theme.typography.secondaryText
                                     color: modelData.ok ? Theme.palette.textSecondary
                                                         : Theme.palette.error
@@ -536,55 +580,66 @@ Item {
 
                             LogosText { text: "Network"; color: Theme.palette.textSecondary }
 
-                            RowLayout {
+                            // The proxy, with Required and Save beside it, or under it where the
+                            // line is short.
+                            LogosItemLayout {
+                                objectName: "proxyRow"
                                 Layout.fillWidth: true
                                 spacing: Theme.spacing.small
                                 LogosTextField {
                                     id: proxyField
                                     objectName: "proxyField"
-                                    Layout.fillWidth: true
                                     placeholderText: "socks5h://127.0.0.1:9050"
                                 }
-                                LogosSwitch {
-                                    id: proxyRequiredSwitch
-                                    objectName: "proxyRequiredSwitch"
-                                    text: "Required"
-                                }
-                                LogosButton {
-                                    objectName: "saveProxyButton"
-                                    text: "Save proxy"
-                                    enabled: root.ready && !root.backend.busy
-                                    onClicked: root.backend.setProxy(proxyField.text,
-                                                                     proxyRequiredSwitch.checked)
-                                }
+                                meta: [
+                                    LogosSwitch {
+                                        id: proxyRequiredSwitch
+                                        objectName: "proxyRequiredSwitch"
+                                        text: "Required"
+                                    },
+                                    LogosButton {
+                                        objectName: "saveProxyButton"
+                                        text: "Save proxy"
+                                        enabled: root.ready && !root.backend.busy
+                                        onClicked: root.backend.setProxy(proxyField.text,
+                                                                         proxyRequiredSwitch.checked)
+                                    }
+                                ]
                             }
 
-                            LogosText {
+                            LogosNotice {
+                                objectName: "proxyRequiredNotice"
                                 Layout.fillWidth: true
-                                wrapMode: Text.WordWrap
-                                color: Theme.palette.warning
-                                font.pixelSize: Theme.typography.secondaryText
-                                visible: proxyRequiredSwitch.checked && proxyField.text.trim().length === 0
-                                text: "Required with no proxy set is fail-closed: every fetch is "
+                                severity: LogosNotice.Warning
+                                shown: proxyRequiredSwitch.checked && proxyField.text.trim().length === 0
+                                message: "Required with no proxy set is fail-closed: every fetch is "
                                     + "refused rather than sent in the clear. That is a valid "
                                     + "choice, but Fetch now will always fail until a proxy is set."
                             }
 
-                            RowLayout {
+                            LogosItemLayout {
+                                objectName: "timeoutRow"
+                                Layout.fillWidth: true
                                 spacing: Theme.spacing.small
-                                LogosText { text: "Timeout (seconds)"; color: Theme.palette.textSecondary }
-                                LogosSpinBox {
-                                    id: timeoutField
-                                    objectName: "timeoutField"
-                                    from: 1
-                                    to: 300
+                                LogosText {
+                                    text: "Timeout (seconds)"
+                                    wrapMode: Text.WordWrap
+                                    color: Theme.palette.textSecondary
                                 }
-                                LogosButton {
-                                    objectName: "saveTimeoutButton"
-                                    text: "Save timeout"
-                                    enabled: root.ready && !root.backend.busy
-                                    onClicked: root.backend.setTimeout(timeoutField.value)
-                                }
+                                meta: [
+                                    LogosSpinBox {
+                                        id: timeoutField
+                                        objectName: "timeoutField"
+                                        from: 1
+                                        to: 300
+                                    },
+                                    LogosButton {
+                                        objectName: "saveTimeoutButton"
+                                        text: "Save timeout"
+                                        enabled: root.ready && !root.backend.busy
+                                        onClicked: root.backend.setTimeout(timeoutField.value)
+                                    }
+                                ]
                             }
                         }
                     }
@@ -593,72 +648,40 @@ Item {
 
             // ── custom tokens ─────────────────────────────────────────────────────────
             LogosScrollView {
+                id: customScroll
+                objectName: "customScroll"
+
                 ColumnLayout {
-                    width: parent.width
+                    width: customScroll.availableWidth
                     spacing: Theme.spacing.small
 
+                    // The form keeps the page's side margins inside the card.
                     LogosFrame {
                         Layout.fillWidth: true
-                        contentItem: ColumnLayout {
-                            spacing: Theme.spacing.small
+                        leftPadding: 0
+                        rightPadding: 0
 
-                            LogosText {
-                                text: "Add a token by contract address"
-                                color: Theme.palette.textSecondary
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: Theme.spacing.small
-                                LogosTextField {
-                                    id: customChainField
-                                    objectName: "customChainField"
-                                    Layout.preferredWidth: 120
-                                    placeholderText: "chain id"
-                                }
-                                LogosTextField {
-                                    id: customAddressField
-                                    objectName: "customAddressField"
-                                    Layout.fillWidth: true
-                                    placeholderText: "0x…"
-                                }
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: Theme.spacing.small
-                                LogosTextField {
-                                    id: customSymbolField
-                                    objectName: "customSymbolField"
-                                    Layout.preferredWidth: 120
-                                    placeholderText: "symbol"
-                                }
-                                LogosTextField {
-                                    id: customNameField
-                                    objectName: "customNameField"
-                                    Layout.fillWidth: true
-                                    placeholderText: "name"
-                                }
-                                LogosSpinBox {
-                                    id: customDecimalsField
-                                    objectName: "customDecimalsField"
-                                    from: 0
-                                    to: 36
-                                    value: 18
-                                }
+                        contentItem: LogosFormLayout {
+                            // As wide as the card, as the other cards' contents are.
+                            maximumWidth: width
+                            rightActions: [
                                 LogosButton {
                                     objectName: "addCustomTokenButton"
                                     text: "Add"
                                     enabled: root.ready && !root.backend.busy
                                     onClicked: {
-                                        root.formError = ""
+                                        root.chainError = ""
+                                        root.addressError = ""
                                         var chain = parseInt(customChainField.text.trim(), 10)
                                         var addr = customAddressField.text.trim()
                                         if (!(chain > 0) || chain > 2147483647) {
-                                            root.formError = "Enter a chain id: a whole number from 1 to 2147483647."
+                                            root.chainError = "Enter a chain id: a whole number from 1 to 2147483647."
+                                            customChainField.forceActiveFocus()
                                             return
                                         }
                                         if (!/^0x[0-9a-fA-F]{40}$/.test(addr)) {
-                                            root.formError = "Enter a contract address: 0x followed by 40 hex characters."
+                                            root.addressError = "Enter a contract address: 0x followed by 40 hex characters."
+                                            customAddressField.forceActiveFocus()
                                             return
                                         }
                                         root.backend.addCustomToken(JSON.stringify({
@@ -673,10 +696,66 @@ Item {
                                         customNameField.text = ""
                                     }
                                 }
-                            }
+                            ]
 
                             LogosText {
-                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                text: "Add a token by contract address"
+                                color: Theme.palette.textSecondary
+                            }
+                            // In the token-list schema's order.
+                            LogosFormField {
+                                objectName: "customChainFormField"
+                                label: "Chain id"
+                                error: root.chainError
+                                LogosTextField {
+                                    id: customChainField
+                                    objectName: "customChainField"
+                                    placeholderText: "1"
+                                }
+                            }
+                            LogosFormField {
+                                objectName: "customAddressFormField"
+                                label: "Contract address"
+                                error: root.addressError
+                                LogosTextField {
+                                    id: customAddressField
+                                    objectName: "customAddressField"
+                                    placeholderText: "0x…"
+                                }
+                            }
+                            LogosFormField {
+                                label: "Name"
+                                LogosTextField {
+                                    id: customNameField
+                                    objectName: "customNameField"
+                                }
+                            }
+                            LogosFormField {
+                                label: "Symbol"
+                                narrow: true
+                                LogosTextField {
+                                    id: customSymbolField
+                                    objectName: "customSymbolField"
+                                }
+                            }
+                            LogosFormField {
+                                label: "Decimals"
+                                narrow: true
+                                // The spin box at its own size; the filler lets the row fill the
+                                // field, or the label's column takes the spare width.
+                                RowLayout {
+                                    LogosSpinBox {
+                                        id: customDecimalsField
+                                        objectName: "customDecimalsField"
+                                        from: 0
+                                        to: 36
+                                        value: 18
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                }
+                            }
+                            LogosText {
                                 wrapMode: Text.WordWrap
                                 color: Theme.palette.textSecondary
                                 font.pixelSize: Theme.typography.secondaryText
@@ -688,12 +767,17 @@ Item {
                         }
                     }
 
+                    // Inset as the form above is.
                     LogosFrame {
                         Layout.fillWidth: true
+                        leftPadding: Theme.pageMargin(width)
+                        rightPadding: Theme.pageMargin(width)
                         contentItem: ColumnLayout {
                             spacing: Theme.spacing.small
 
                             LogosText {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
                                 text: "Import a token-list document"
                                 color: Theme.palette.textSecondary
                             }
@@ -705,16 +789,29 @@ Item {
                                 text: "Paste a Uniswap-schema list and it becomes your custom "
                                     + "tokens in one write. No URL is contacted."
                             }
-                            LogosButton {
-                                objectName: "openImportButton"
-                                text: "Paste a list…"
-                                enabled: root.ready && !root.backend.busy
-                                onClicked: importDialog.open()
+                            LogosButtonRow {
+                                Layout.fillWidth: true
+                                stackOnPhone: false
+                                alignment: Qt.AlignLeft
+                                rightActions: [
+                                    LogosButton {
+                                        objectName: "openImportButton"
+                                        text: "Paste a list…"
+                                        enabled: root.ready && !root.backend.busy
+                                        onClicked: importDialog.open()
+                                    }
+                                ]
                             }
                         }
                     }
                 }
             }
+        }
+
+        // Keeps the rest at the top while there are no tabs to fill the page.
+        Item {
+            Layout.fillHeight: true
+            visible: root.configState !== "configured"
         }
     }
 
@@ -758,6 +855,8 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: rowItem && rowItem.source === "custom"
                 text: "Remove"
+                // Compact, so it stays inside its column.
+                compact: true
                 enabled: root.ready && !root.backend.busy
                 onClicked: root.backend.removeCustomToken(root.selectedChainId, rowItem.address)
             }
@@ -779,15 +878,54 @@ Item {
         }
     }
 
+    // A token where the table is phone-wide: every column's value, the switch at the end (a
+    // tap on the card toggles it), and Remove in its ⋯ for a custom token.
+    Component {
+        id: tokenCard
+        LogosListRow {
+            id: card
+            // The card's row and the page, from the table's context and this file.
+            readonly property var row: rowItem
+            readonly property var page: root
+            readonly property bool custom: !!row && row.source === "custom"
+            objectName: row ? "tokenCard_" + row.address : "tokenCard"
+            // Token metadata, straight from a list document: the row's text is plain.
+            title: row ? row.symbol + (row.name ? " · " + row.name : "") : ""
+            subtitle: row ? row.address : ""
+            subtitleElide: Text.ElideMiddle
+            caption: row ? row.decimals + " decimals · " + row.source : ""
+            accessory: LogosSwitch {
+                objectName: card.row ? "tokenEnabled_" + card.row.address : "tokenEnabled"
+                // Unlabelled, as the note above the tabs says what it does; a built-in
+                // token's says why it can't be turned off.
+                text: card.row && card.row.builtin ? "Built in" : ""
+                checked: card.row && card.row.enabled === true
+                enabled: card.page.ready && !card.page.backend.busy && card.row && !card.row.builtin
+                onToggled: if (card.row)
+                    card.page.backend.setTokenEnabled(card.page.selectedChainId, card.row.address,
+                                                      checked)
+            }
+            menu: custom ? removeMenu : null
+            property LogosMenu removeMenu: LogosMenu {
+                LogosMenuItem {
+                    text: "Remove"
+                    enabled: card.page.ready && !card.page.backend.busy
+                    onTriggered: card.page.backend.removeCustomToken(card.page.selectedChainId,
+                                                                     card.row.address)
+                }
+            }
+        }
+    }
+
     // ── import dialog ─────────────────────────────────────────────────────────────────
+    // Centred beside a wide page; a sheet across the bottom of a phone.
     LogosDialog {
         id: importDialog
         objectName: "importDialog"
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 40, 560)
+        preferredWidth: 560
         title: "Paste a token-list document"
 
-        contentItem: ColumnLayout {
+        body: ColumnLayout {
             spacing: Theme.spacing.small
 
             LogosScrollView {
@@ -802,15 +940,15 @@ Item {
             LogosSwitch {
                 id: importReplace
                 objectName: "importReplace"
+                Layout.fillWidth: true
                 text: "Replace my custom tokens instead of merging"
             }
-            LogosText {
+            LogosNotice {
+                objectName: "importReplaceNotice"
                 Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                color: Theme.palette.warning
-                font.pixelSize: Theme.typography.secondaryText
-                visible: importReplace.checked
-                text: "Replace discards every custom token you have added on this device."
+                severity: LogosNotice.Warning
+                shown: importReplace.checked
+                message: "Replace discards every custom token you have added on this device."
             }
         }
 

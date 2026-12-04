@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Keep token membership in Token Lists, from wire to visible control."""
+"""Keep token membership in Token Lists, from wire to visible control, and its hand-off
+intent answered from the backend."""
 
 from pathlib import Path
 
@@ -34,10 +35,17 @@ checks = {
         "!rowItem.builtin" in qml and 'rowItem.builtin ? "Built in"' in qml,
     "wallet handoff intent remains provided":
         '"intent": "evm.token_lists.configure"' in metadata,
+    "backend binds intents_module by its contract":
+        '"file": "contracts/intents.lidl", "input": "logos-intents-module"' in metadata,
+    "backend answers the handoff through intents_module":
+        'kConfigureIntent = "evm.token_lists.configure"' in backend
+        and "QString TokenListUiBackend::deliver(" in backend
+        and '.bind_intents(QStringLiteral("intents_module"))' in backend
+        and ".respondAsync(dispatch, true," in backend,
 }
 
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():
     print(("PASS" if ok else "FAIL") + ": " + name)
 if failed:
-    raise SystemExit("token membership contract failed: " + ", ".join(failed))
+    raise SystemExit("Token Lists contract failed: " + ", ".join(failed))

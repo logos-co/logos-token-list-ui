@@ -9,7 +9,7 @@
 #include <QTimer>
 
 #include "rep_token_list_ui_source.h"
-#include "logos_ui_plugin_context.h"
+#include "logos_module_context.h"
 
 /// An in-flight claim that EXPIRES. An async callback can simply never fire, so a guard
 /// derived from one is a deadline, never a latch.
@@ -46,7 +46,7 @@ private:
 // directory. That store is DEVICE-WIDE: every Logos wallet on this device reads its offered
 // ERC-20s from it. Nothing here reaches an account, a balance or a key.
 class TokenListUiBackend : public TokenListUiSimpleSource,
-                           public LogosUiPluginContext
+                           public LogosModuleContext
 {
 public:
     void refresh() override;
@@ -67,6 +67,12 @@ public:
 
     void refreshNow() override;
     void initDefaults() override;
+
+    /// intents_module's delivery of evm.token_lists.configure (the generated glue lets no one
+    /// else call it). A hand-off: being brought here is the whole request, so it is answered
+    /// on arrival.
+    QString deliver(const QString &dispatch, const QString &intent, const QString &paramsJson,
+                    const QString &requester);
 
 protected:
     void onContextReady() override;
