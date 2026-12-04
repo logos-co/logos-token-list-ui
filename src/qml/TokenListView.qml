@@ -892,7 +892,12 @@ Item {
             // Token metadata, straight from a list document: the row's text is plain.
             title: row ? row.symbol + (row.name ? " · " + row.name : "") : ""
             subtitle: row ? row.address : ""
-            subtitleElide: Text.ElideMiddle
+            // The address keeps both ends. subtitleElide is new in design system f202b70: on
+            // Basecamp 0.4.0's (b632215) the row elides at the right instead of failing to load.
+            Component.onCompleted: {
+                const elide = "subtitleElide"
+                if (elide in card) card[elide] = Text.ElideMiddle
+            }
             caption: row ? row.decimals + " decimals · " + row.source : ""
             accessory: LogosSwitch {
                 objectName: card.row ? "tokenEnabled_" + card.row.address : "tokenEnabled"
