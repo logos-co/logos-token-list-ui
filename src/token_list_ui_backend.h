@@ -9,7 +9,7 @@
 #include <QTimer>
 
 #include "rep_token_list_ui_source.h"
-#include "logos_ui_plugin_context.h"
+#include "logos_module_context.h"
 
 /// An in-flight claim that EXPIRES. An async callback can simply never fire, so a guard
 /// derived from one is a deadline, never a latch.
@@ -46,7 +46,7 @@ private:
 // directory. That store is DEVICE-WIDE: every Logos wallet on this device reads its offered
 // ERC-20s from it. Nothing here reaches an account, a balance or a key.
 class TokenListUiBackend : public TokenListUiSimpleSource,
-                           public LogosUiPluginContext
+                           public LogosModuleContext
 {
 public:
     void refresh() override;

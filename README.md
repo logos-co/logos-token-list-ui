@@ -105,6 +105,7 @@ green `ws build` here proves nothing. Build directly:
 
 ```bash
 nix build '.#lgx'
+nix run '.#ui-tests'                            # tests/*.mjs in Basecamp
 ```
 
 `nix` only sees git-tracked files: `git add -A` before every build.
