@@ -95,7 +95,7 @@ the backend down before an answer could go out. Once the app unloads the backend
 `doctests/assert_ui.py` fails if the view asks or answers an intent itself, and `nix flake check`
 (`intent-provider`) holds the backend to it. `tests/intents.mjs` asks from another app's
 backend, `tests/fixtures/token_lists_requester`, which `nix run .#ui-tests` installs beside
-this app. `backend-tests` (`tests/backend`, in CI) builds the backend against fakes of the SDK
+this app; CI runs `ui-tests` against Basecamp master. `backend-tests` (`tests/backend`, in CI) builds the backend against fakes of the SDK
 the builder generates and drives `deliver()`, with `intents_module` taking, failing and
 refusing the answer, and unloads with answers, a status read or a fetch still out.
 
