@@ -35,6 +35,27 @@ jobs:
       - name: Build plugin and package
         run: nix build -L .#lgx
 
+  backend:
+    name: backend tests (deliver() against a fake intents_module)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nix and set up the shared cache
+        uses: logos-co/setup-nix-cache-action@v1
+        with:
+          attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
+          attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
+
+      # A check built from a system's nixpkgs skips x86_64-windows, as the other outputs do: that
+      # system's pkgs don't evaluate, so neither would its checks.
+      - name: Every system's checks evaluate
+        run: |
+          nix eval --json .#checks \
+            --apply 'builtins.mapAttrs (system: checks: builtins.mapAttrs (name: check: check.drvPath) checks)' > /dev/null
+
+      - name: tests/backend
+        run: nix build -L .#checks.x86_64-linux.backend-tests
+
   qml:
     name: qml (Basecamp ${{ matrix.basecamp }})
     environment: ${{ (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && 'public-cache' || '' }}
@@ -52,7 +73,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Gate 0 — token membership stays in this app
+      - name: Gate 0 — token membership stays in this app, intents in its backend
         run: python3 doctests/assert_ui.py
 
       - name: Find the design-system revision Basecamp pins and the logos-nix the builder pins

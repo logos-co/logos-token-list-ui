@@ -1,0 +1,30 @@
+{
+  "name": "token_lists_requester",
+  "display_name": "Token Lists Requester",
+  "version": "1.0.0",
+  "type": "ui_qml",
+  "interface": "universal",
+  "category": "testing",
+  "description": "Test fixture for token_list_ui: an app whose backend asks for evm.token_lists.configure through intents_module, as a wallet does (not a real app)",
+  "main": "token_lists_requester_plugin",
+  "backend": "module",
+  "icon": "src/icons/icon.png",
+  "view": "qml/Main.qml",
+  "dependencies": [],
+  "interface_dependencies": [
+    { "name": "intents", "file": "contracts/intents.lidl", "input": "logos-intents-module" }
+  ],
+  "uses": [
+    { "intent": "evm.token_lists.configure", "cardinality": "single" }
+  ],
+  "codegen": {
+    "rep": "src/TokenListsRequester.rep",
+    "backend_class": "TokenListsRequesterBackend",
+    "backend_header": "TokenListsRequesterBackend.h"
+  },
+  "nix": {
+    "packages": { "build": [], "runtime": [] },
+    "external_libraries": [],
+    "cmake": { "find_packages": [], "extra_sources": [] }
+  }
+}

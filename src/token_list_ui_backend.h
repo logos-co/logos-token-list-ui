@@ -76,8 +76,13 @@ public:
 
 protected:
     void onContextReady() override;
+    LogosShutdown aboutToUnload() override;
 
 private:
+    void answer(const QString &dispatch, bool ok, const QString &error, int timeoutMs);
+    /// Its answer's call has ended. An unload waiting for the answers is done after the last.
+    void answered();
+
     /// Surface a token_list refusal verbatim. The rule that produced it lives there.
     bool failed(const QString &reply, const QString &context);
 
@@ -116,4 +121,11 @@ private:
     /// latches — a callback that never fires must not wedge the panel shut.
     InFlight m_statusInFlight;
     InFlight m_refreshInFlight;
+
+    /// Deliveries taken whose answer intents_module hasn't replied to, or whose call hasn't
+    /// failed, yet: the unload waits for them.
+    int m_answering = 0;
+    bool m_unloading = false;    ///< aboutToUnload() ran: nothing new starts, a delivery is answered failed
+    bool m_unloadWaits = false;  ///< it returned Asynchronous and unloadFinished() hasn't run
+    bool m_unloadDone = false;   ///< it returned Synchronous or unloadFinished() ran: deliveries are refused
 };

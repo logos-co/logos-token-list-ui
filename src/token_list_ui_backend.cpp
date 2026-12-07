@@ -28,6 +28,8 @@ constexpr int kMaxSilentReads = 3;
 // answer: it takes one at once.
 constexpr auto kConfigureIntent = "evm.token_lists.configure";
 constexpr int kIntentCallMs = 10000;
+// An answer sent as the app unloads, which waits for it: kept short.
+constexpr int kUnloadCallMs = 2000;
 
 // Display names only. NOT an allowlist and NOT a security boundary: a chain id absent from
 // this table renders as "Chain 4663" with no name claim at all.
@@ -135,18 +137,63 @@ QString TokenListUiBackend::deliver(const QString &dispatch, const QString &inte
 {
     if (intent != QLatin1String(kConfigureIntent) || !isContextReady())
         return QStringLiteral("{\"ok\":false}");
-    // Answered from the event loop, once intents_module has this delivery's reply.
+    // The unload is done and the host may tear the backend down: an answer could be lost.
+    if (m_unloadDone) {
+        qWarning().noquote() << "token_list_ui: unloaded, so" << kConfigureIntent << dispatch
+                             << "is refused";
+        return QStringLiteral("{\"ok\":false}");
+    }
+    ++m_answering;  // until intents_module has replied to its answer
+    // Answered from the event loop, once intents_module has this delivery's reply. As the app
+    // unloads it is answered failed: the app went before it could be used.
     QTimer::singleShot(0, this, [this, dispatch] {
-        modules().bind_intents(QStringLiteral("intents_module"))
-            .respondAsync(dispatch, true, QStringLiteral("{}"), QString(),
-                          [](const QString &reply) {
-                              if (!replyOk(reply))
-                                  qWarning().noquote() << "token_list_ui: intents_module did "
-                                                          "not take the answer:" << reply;
-                          },
-                          Timeout(kIntentCallMs));
+        if (m_unloading)
+            answer(dispatch, false, QStringLiteral("failed"), kUnloadCallMs);
+        else
+            answer(dispatch, true, QString(), kIntentCallMs);
     });
     return QStringLiteral("{\"ok\":true}");
+}
+
+// The answer is sent once: one that fails is logged, and a refusal (intents_module no longer
+// holds the delivery) is final.
+void TokenListUiBackend::answer(const QString &dispatch, bool ok, const QString &error, int timeoutMs)
+{
+    modules().bind_intents(QStringLiteral("intents_module"))
+        .respondAsyncResult(dispatch, ok, QStringLiteral("{}"), error,
+                            [this, dispatch](logos::AsyncResult<QString> r) {
+                                if (!r.ok())
+                                    qWarning().noquote()
+                                        << "token_list_ui: answering" << kConfigureIntent << dispatch
+                                        << "failed:" << QString::fromStdString(r.error.message);
+                                else if (!replyOk(r.value))
+                                    qWarning().noquote()
+                                        << "token_list_ui: intents_module refused the answer to"
+                                        << kConfigureIntent << dispatch << r.value;
+                                answered();
+                            },
+                            Timeout(timeoutMs));
+}
+
+void TokenListUiBackend::answered()
+{
+    if (--m_answering > 0 || !m_unloadWaits)
+        return;
+    m_unloadWaits = false;
+    m_unloadDone = true;
+    unloadFinished();
+}
+
+// Nothing new starts once the app unloads. The unload is done once intents_module has replied to
+// every answer, those already sent and any still to come; each call has a Timeout, so it ends.
+// After that a delivery is refused.
+LogosShutdown TokenListUiBackend::aboutToUnload()
+{
+    m_unloading = true;
+    m_readyPoll.stop();
+    m_unloadWaits = m_answering > 0;
+    m_unloadDone = !m_unloadWaits;
+    return m_unloadWaits ? LogosShutdown::Asynchronous : LogosShutdown::Synchronous;
 }
 
 void TokenListUiBackend::onContextReady()
@@ -158,6 +205,8 @@ void TokenListUiBackend::onContextReady()
 
 void TokenListUiBackend::refresh()
 {
+    if (m_unloading)
+        return;
     setLastError(QString());
     quint64 slot = 0;
     if (!m_statusInFlight.take(kStatusBudgetMs, &slot))
@@ -167,6 +216,8 @@ void TokenListUiBackend::refresh()
     modules().token_list_module.config_statusAsyncResult(
         [this, slot](logos::AsyncResult<QString> r) {
             m_statusInFlight.release(slot);
+            if (m_unloading)
+                return;  // its reloads would call token_list again
             applyStatus(r.ok() ? r.value : QString());
         },
         Timeout(kStatusBudgetMs));
@@ -303,7 +354,7 @@ void TokenListUiBackend::publishPage()
 
 void TokenListUiBackend::selectChain(int chainId)
 {
-    if (chainId <= 0 || chainId == selectedChainId())
+    if (m_unloading || chainId <= 0 || chainId == selectedChainId())
         return;
     setSelectedChainId(chainId);
     m_offset = 0;
@@ -328,7 +379,7 @@ void TokenListUiBackend::setPage(int offset, int limit)
 
 void TokenListUiBackend::setTokenEnabled(int chainId, QString address, bool enabled)
 {
-    if (chainId <= 0 || address.isEmpty() || busy())
+    if (m_unloading || chainId <= 0 || address.isEmpty() || busy())
         return;
 
     setLastError(QString());
@@ -353,6 +404,8 @@ QStringList TokenListUiBackend::listUrls() const
 
 void TokenListUiBackend::patchConfig(const QJsonObject &fields, const QString &context)
 {
+    if (m_unloading)
+        return;
     setLastError(QString());
     // ONE field per call: the store is shared, and token_list keeps every key this object
     // omits. A whole-record write would silently reset a sibling wallet's proxy.
@@ -431,6 +484,8 @@ void TokenListUiBackend::setTimeout(int timeoutSecs)
 
 void TokenListUiBackend::addCustomToken(QString tokenJson)
 {
+    if (m_unloading)
+        return;
     setLastError(QString());
     const QJsonObject t = parseObject(tokenJson);
     if (t.value(QStringLiteral("chainId")).toInteger(0) <= 0
@@ -447,6 +502,8 @@ void TokenListUiBackend::addCustomToken(QString tokenJson)
 
 void TokenListUiBackend::removeCustomToken(int chainId, QString address)
 {
+    if (m_unloading)
+        return;
     setLastError(QString());
     if (!modules().token_list_module.remove_custom_token(chainId, address)) {
         setLastError(QStringLiteral("that token was not in your custom list"));
@@ -457,6 +514,8 @@ void TokenListUiBackend::removeCustomToken(int chainId, QString address)
 
 void TokenListUiBackend::importCustomTokens(QString listJson, bool replace)
 {
+    if (m_unloading)
+        return;
     setLastError(QString());
     if (listJson.trimmed().isEmpty()) {
         setLastError(QStringLiteral("paste a token-list document first"));
@@ -471,6 +530,8 @@ void TokenListUiBackend::importCustomTokens(QString listJson, bool replace)
 
 void TokenListUiBackend::initDefaults()
 {
+    if (m_unloading)
+        return;
     setLastError(QString());
     const QString reply = modules().token_list_module.init_defaults();
     // `applied: false` means another consumer got there first. That is an answer, not a
@@ -482,6 +543,8 @@ void TokenListUiBackend::initDefaults()
 
 void TokenListUiBackend::refreshNow()
 {
+    if (m_unloading)
+        return;
     setLastError(QString());
     quint64 slot = 0;
     if (!m_refreshInFlight.take(kCallBudgetMs, &slot))

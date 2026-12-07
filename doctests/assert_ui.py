@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Keep token membership in Token Lists, from wire to visible control, and its hand-off
-intent answered from the backend."""
+intent answered from the backend, never from the view."""
 
+import re
 from pathlib import Path
 
 
@@ -16,6 +17,16 @@ rep = read("src/token_list_ui.rep")
 backend = read("src/token_list_ui_backend.cpp")
 qml = read("src/qml/TokenListView.qml")
 metadata = read("metadata.json")
+
+# Basecamp's QML intent path: a view that asks (logos.request) or answers (onIntentRequested,
+# logos.respond) itself. Intents go through the backend and intents_module only.
+view_files = sorted(p for p in (ROOT / "src").rglob("*") if p.suffix in (".qml", ".js"))
+qml_intents = [
+    f"{p.relative_to(ROOT)}:{n}: {line.strip()}"
+    for p in view_files
+    for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+    if re.search(r"logos\.(request|respond)\s*\(|onIntentRequested", line)
+]
 
 checks = {
     "wire exposes membership write":
@@ -41,11 +52,16 @@ checks = {
         'kConfigureIntent = "evm.token_lists.configure"' in backend
         and "QString TokenListUiBackend::deliver(" in backend
         and '.bind_intents(QStringLiteral("intents_module"))' in backend
-        and ".respondAsync(dispatch, true," in backend,
+        and ".respondAsyncResult(dispatch, ok," in backend
+        and "answer(dispatch, true, QString(), kIntentCallMs)" in backend,
+    "the view neither asks nor answers an intent":
+        bool(view_files) and not qml_intents,
 }
 
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():
     print(("PASS" if ok else "FAIL") + ": " + name)
+for hit in qml_intents:
+    print("  " + hit)
 if failed:
     raise SystemExit("Token Lists contract failed: " + ", ".join(failed))
