@@ -81,12 +81,23 @@ costs the ABI's 20 s default and this backend runs on the GUI thread — a 1500 
 proves it is there. Three lost status reads (~4.5 s) and the header says so rather than leaving
 a stale "Ready" on screen.
 
-**The hand-off is answered on both intent paths until 0.5.** A wallet sends the person here with
+**Only the backend answers the hand-off.** A wallet sends the person here with
 `evm.token_lists.configure` (`provides`, `handoff: true`), and being brought here is the whole
-request, so it is answered on arrival. Through `intents_module` the backend answers it in
-`deliver()`; the view still answers the QML path's `intentRequested`, because each path reaches
-only its own providers and the wallets still ask from their views. The view's handler goes once
-they ask from their backends. `nix flake check` (`intent-provider`) holds the backend to it.
+request, so it is answered on arrival: `intents_module` delivers it to the backend's
+`deliver()`, which answers. The view doesn't answer on Basecamp's QML path, so a wallet that
+still asks from its view (`logos.request`) gets no answer: ask from your backend. The answer
+is sent once: if the call fails, or `intents_module` refuses it because it no longer holds the
+delivery, the backend logs it and doesn't send it again. A request that comes as the app
+unloads is answered `failed`, and the unload waits until `intents_module` has replied to every
+answer, or the call has timed out; once it is done, a request is refused, as the host may tear
+the backend down before an answer could go out. Once the app unloads the backend calls
+`token_list_module` no more.
+`doctests/assert_ui.py` fails if the view asks or answers an intent itself, and `nix flake check`
+(`intent-provider`) holds the backend to it. `tests/intents.mjs` asks from another app's
+backend, `tests/fixtures/token_lists_requester`, which `nix run .#ui-tests` installs beside
+this app; CI runs `ui-tests` against Basecamp master. `backend-tests` (`tests/backend`, in CI) builds the backend against fakes of the SDK
+the builder generates and drives `deliver()`, with `intents_module` taking, failing and
+refusing the answer, and unloads with answers, a status read or a fetch still out.
 
 ## Known limits
 
@@ -113,7 +124,10 @@ green `ws build` here proves nothing. Build directly:
 ```bash
 nix build '.#lgx'
 nix build '.#checks.<system>.intent-provider'   # the backend answers the hand-off
+nix build '.#checks.<system>.backend-tests'     # tests/backend: deliver() against fakes
 nix run '.#ui-tests'                            # tests/*.mjs in Basecamp
 ```
+
+Both checks skip x86_64-windows, as the other outputs do; CI evaluates every system's checks.
 
 `nix` only sees git-tracked files: `git add -A` before every build.

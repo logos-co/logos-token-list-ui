@@ -19,13 +19,33 @@
 
   # mkLogosQmlModule, NOT mkLogosModule: the generic builder compiles the plugin but never
   # assembles the QML, so the .lgx step then fails with "view file not found in staged payload".
-  outputs = inputs@{ logos-module-builder, ... }:
+  outputs = inputs@{ logos-module-builder, logos-intents-module, ... }:
     let
       module = logos-module-builder.lib.mkLogosQmlModule {
         src = ./.;
         configFile = ./metadata.json;
         flakeInputs = inputs;
       };
+
+      # An app whose backend asks for evm.token_lists.configure through intents_module, as a
+      # wallet does, for tests/intents.mjs. Not shipped.
+      requester = logos-module-builder.lib.mkLogosQmlModule {
+        src = ./tests/fixtures/token_lists_requester;
+        configFile = ./tests/fixtures/token_lists_requester/metadata.json;
+        flakeInputs = { inherit logos-module-builder logos-intents-module; };
+      };
+
+      # `nix run .#ui-tests` with the requester installed beside the app.
+      withRequester = system: apps:
+        let pkgs = logos-module-builder.inputs.nixpkgs.legacyPackages.${system};
+        in apps // {
+          ui-tests = {
+            type = "app";
+            program = "${pkgs.writeShellScript "token-list-ui-tests" ''
+              exec ${apps.ui-tests.program} --module ${requester.packages.${system}.install} "$@"
+            ''}";
+          };
+        };
 
       # evm.token_lists.configure through intents_module: the backend module takes deliveries
       # (the glue refuses them all when TokenListUiBackend has no deliver()), and its own
@@ -42,9 +62,13 @@
           methods=$(lm methods "$plugin" --json | jq -c '[.[].name]')
           test "$methods" = '["view_endpoint","deliver"]' \
             || { echo "FAIL: the backend module's methods are $methods"; exit 1; }
-          if grep -aq "has no QString deliver" "$plugin"; then
-            echo "FAIL: TokenListUiBackend has no deliver(), so every delivery is refused"; exit 1
-          fi
+          rc=0
+          grep -aq "has no QString deliver" "$plugin" || rc=$?
+          case $rc in
+            0) echo "FAIL: TokenListUiBackend has no deliver(), so every delivery is refused"; exit 1 ;;
+            1) ;;
+            *) echo "FAIL: grep failed ($rc)"; exit 1 ;;
+          esac
           echo "PASS: the backend module hands deliveries to TokenListUiBackend::deliver()"
           jq -e '.provides | any(.intent == "evm.token_lists.configure" and .handoff == true)' \
             ${app}/lib/token_list_ui_backend/metadata.json > /dev/null \
@@ -52,10 +76,31 @@
           echo "PASS: the backend's metadata.json provides evm.token_lists.configure"
           touch $out
         '';
+
+      # tests/backend: deliver() through TokenListUiBackend itself, against fakes of the SDK the
+      # builder generates, so intents_module can fail or refuse the answer.
+      backendTests = system:
+        let pkgs = logos-module-builder.inputs.nixpkgs.legacyPackages.${system};
+        in pkgs.stdenv.mkDerivation {
+          name = "token-list-ui-backend-tests";
+          src = ./.;
+          nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
+          buildInputs = [ pkgs.qt6.qtbase pkgs.qt6.qtremoteobjects ];
+          dontWrapQtApps = true;
+          cmakeDir = "../tests/backend";
+          doCheck = true;
+          checkPhase = "./deliver_test && ./unload_test";
+          installPhase = "touch $out";
+        };
     in
     module // {
+      apps = builtins.mapAttrs (system: apps:
+        if system == "x86_64-windows" || !(apps ? ui-tests) then apps else withRequester system apps)
+        module.apps;
       checks = builtins.mapAttrs
-        (system: checks: checks // { intent-provider = intentProvider system; })
+        (system: checks: if system == "x86_64-windows" then checks
+                         else checks // { intent-provider = intentProvider system;
+                                          backend-tests = backendTests system; })
         module.checks;
     };
 }
