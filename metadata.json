@@ -1,7 +1,7 @@
 {
   "name": "token_list_ui",
   "display_name": "Token Lists",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "ui_qml",
   "interface": "universal",
   "category": "wallet",
